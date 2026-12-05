@@ -2197,8 +2197,9 @@
       <span class="btn filebtn">Restore from a backup file<input id="bk-in" type="file" accept="application/json,.json" aria-label="Restore from a backup file"></span></div>
     <div id="dump"></div>`;
         }
+        let offlineBusy = false;
         async function refreshOffline(save) {
-          const el = $("#offline");
+          if (offlineBusy) return; // a save is running and is showing its own progress
           let msg,
             ok = false;
           const urls = [...new Set(BUILTIN.flatMap((p) => p.images || []))];
@@ -2217,13 +2218,35 @@
             try {
               const c = await caches.open(CACHE);
               let have = 0;
+              const todo = [];
               for (const u of urls) {
                 if (await c.match(u)) have++;
-                else if (save && navigator.onLine) {
-                  try {
-                    await c.add(u);
-                    have++;
-                  } catch (e) {}
+                else todo.push(u);
+              }
+              if (save && navigator.onLine && todo.length) {
+                // Several at a time, with a running count: a full catalog is over a thousand pictures.
+                offlineBusy = true;
+                const show = () => {
+                  const e = $("#offline");
+                  if (e)
+                    e.textContent = `Saving pictures: ${have} of ${urls.length}. Keep this screen open and stay connected.`;
+                };
+                show();
+                let next = 0;
+                const worker = async () => {
+                  while (next < todo.length) {
+                    const u = todo[next++];
+                    try {
+                      await c.add(u);
+                      have++;
+                    } catch (e) {}
+                    show();
+                  }
+                };
+                try {
+                  await Promise.all(Array.from({ length: 6 }, worker));
+                } finally {
+                  offlineBusy = false;
                 }
               }
               const shell = !!(
@@ -2245,6 +2268,7 @@
             : ok
               ? "Saved for offline use"
               : "";
+          const el = $("#offline");
           if (el) {
             el.className = "banner" + (ok ? " ok" : "");
             el.innerHTML = msg;
